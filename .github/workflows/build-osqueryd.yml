@@ -18,6 +18,8 @@ permissions:
 env:
   OSQUERY_TOOLCHAIN_VERSION: "1.2.0"
   OSQUERY_VERSION: "5.25.0-libbpf-build"
+  BPFTOOL_VERSION: "7.8.1"
+  BPFTOOL_SHA256: "112026bbdf48d0d00ccfc4926e59878d47943f97c197f959f110abe29c898ddc"
 
 jobs:
   build:
@@ -31,8 +33,12 @@ jobs:
 
     - name: Install bpftool
       run: |
-        apt-cache policy bpftool
-        sudo apt-get install --no-install-recommends -y bpftool
+        cd "${RUNNER_TEMP}"
+        wget -q "https://github.com/libbpf/bpftool/releases/download/v${BPFTOOL_VERSION}/bpftool-v${BPFTOOL_VERSION}-amd64.tar.gz"
+        echo "${BPFTOOL_SHA256}  bpftool-v${BPFTOOL_VERSION}-amd64.tar.gz" | sha256sum -c -
+        sudo tar xf "bpftool-v${BPFTOOL_VERSION}-amd64.tar.gz" -C /usr/local/sbin bpftool
+        sudo chmod 0755 /usr/local/sbin/bpftool
+        /usr/local/sbin/bpftool version
 
     - name: Install clang-18
       run: |
@@ -91,7 +97,7 @@ jobs:
         nproc
         df -h /
         echo "--- bpftool ---"
-        /usr/sbin/bpftool version
+        /usr/local/sbin/bpftool version
         echo "--- clang for BPF ---"
         /usr/bin/clang-18 --version
         /usr/bin/clang-18 -print-resource-dir
@@ -109,7 +115,7 @@ jobs:
           -DOSQUERY_BUILD_ROOT_TESTS=OFF \
           -DOSQUERY_BUILD_AWS=OFF \
           -DOSQUERY_NO_DEBUG_SYMBOLS=ON \
-          -DBPFTOOL:FILEPATH=/usr/sbin/bpftool \
+          -DBPFTOOL:FILEPATH=/usr/local/sbin/bpftool \
           -DBPF_CLANG:FILEPATH=/usr/bin/clang-18 \
           "${{ steps.build_paths.outputs.SOURCE }}"
 
@@ -131,8 +137,8 @@ jobs:
         obj="$(find . -name 'bpf_process_events.bpf.o' -print -quit)"
         echo "object: ${obj}"
         sudo mount -t bpf bpf /sys/fs/bpf 2>/dev/null || true
-        sudo /usr/sbin/bpftool prog loadall "${obj}" /sys/fs/bpf/osquery_verify
-        sudo /usr/sbin/bpftool prog show
+        sudo /usr/local/sbin/bpftool prog loadall "${obj}" /sys/fs/bpf/osquery_verify
+        sudo /usr/local/sbin/bpftool prog show
 
     - name: Describe the result
       run: |
