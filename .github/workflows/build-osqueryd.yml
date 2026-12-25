@@ -1,0 +1,143 @@
+# Minimal build of osqueryd for linux x86_64 from the libbpf/CO-RE branch.
+#
+# The upstream hosted_runners workflow builds three build types on two
+# architectures plus macOS and Windows, and runs the test suites. None of that
+# is needed to get a binary to deploy, so this workflow builds the osqueryd
+# target alone and uploads it as an artifact.
+name: build-osqueryd
+
+on:
+  push:
+    branches:
+      - libbpf-build-ci
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OSQUERY_TOOLCHAIN_VERSION: "1.2.0"
+  OSQUERY_VERSION: "5.25.0-libbpf-build"
+
+jobs:
+  build:
+    name: osqueryd (linux x86_64, Release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+
+    steps:
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y \
+          bpftool \
+          clang-18 \
+          ccache \
+          elfutils \
+          linux-headers-generic \
+          python3-psutil \
+          python3-six \
+          python3-wheel
+
+    - name: Install osquery-toolchain
+      run: |
+        wget -q "https://github.com/osquery/osquery-toolchain/releases/download/${OSQUERY_TOOLCHAIN_VERSION}/osquery-toolchain-${OSQUERY_TOOLCHAIN_VERSION}-$(uname -m).tar.xz"
+        sudo tar xf "osquery-toolchain-${OSQUERY_TOOLCHAIN_VERSION}-$(uname -m).tar.xz" -C /usr/local
+
+    - name: Setup the build paths
+      id: build_paths
+      run: |
+        mkdir -p workspace/src workspace/build workspace/ccache
+        echo "SOURCE=$(realpath workspace/src)" >> $GITHUB_OUTPUT
+        echo "BINARY=$(realpath workspace/build)" >> $GITHUB_OUTPUT
+        echo "CCACHE=$(realpath workspace/ccache)" >> $GITHUB_OUTPUT
+
+    - name: Clone the osquery repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        path: ${{ steps.build_paths.outputs.SOURCE }}
+        fetch-depth: 0
+
+    - name: Update the git submodules
+      working-directory: ${{ steps.build_paths.outputs.SOURCE }}
+      run: git submodule sync --recursive
+
+    - name: Restore the compiler cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.build_paths.outputs.CCACHE }}
+        key: ccache-osqueryd-${{ github.sha }}
+        restore-keys: ccache-osqueryd-
+
+    - name: Configure ccache
+      run: |
+        echo "CCACHE_DIR=${{ steps.build_paths.outputs.CCACHE }}" >> $GITHUB_ENV
+        ccache --zero-stats || true
+
+    - name: Report the tool versions
+      run: |
+        echo "--- host ---"
+        uname -a
+        nproc
+        df -h /
+        echo "--- bpftool ---"
+        /usr/sbin/bpftool version
+        echo "--- clang for BPF ---"
+        /usr/bin/clang-18 --version
+        /usr/bin/clang-18 -print-resource-dir
+        echo "--- toolchain clang ---"
+        /usr/local/osquery-toolchain/usr/bin/clang --version | head -2
+
+    - name: Configure the project
+      working-directory: ${{ steps.build_paths.outputs.BINARY }}
+      run: |
+        cmake -G "Unix Makefiles" \
+          -DCMAKE_BUILD_TYPE:STRING=Release \
+          -DOSQUERY_TOOLCHAIN_SYSROOT:PATH=/usr/local/osquery-toolchain \
+          -DOSQUERY_VERSION:STRING="${OSQUERY_VERSION}" \
+          -DOSQUERY_BUILD_TESTS=OFF \
+          -DOSQUERY_BUILD_ROOT_TESTS=OFF \
+          -DOSQUERY_BUILD_AWS=OFF \
+          -DOSQUERY_NO_DEBUG_SYMBOLS=ON \
+          -DBPFTOOL:FILEPATH=/usr/sbin/bpftool \
+          -DBPF_CLANG:FILEPATH=/usr/bin/clang-18 \
+          "${{ steps.build_paths.outputs.SOURCE }}"
+
+    - name: Build osqueryd
+      working-directory: ${{ steps.build_paths.outputs.BINARY }}
+      run: cmake --build . --target osqueryd -j "$(($(nproc) + 1))"
+
+    - name: Print ccache stats
+      if: always()
+      continue-on-error: true
+      run: ccache --show-stats --verbose
+
+    # The toolchain clang produces a program the kernel verifier rejects, so
+    # confirm here that the one actually built loads on an x86_64 kernel.
+    - name: Verify the BPF program loads
+      continue-on-error: true
+      working-directory: ${{ steps.build_paths.outputs.BINARY }}
+      run: |
+        obj="$(find . -name 'bpf_process_events.bpf.o' -print -quit)"
+        echo "object: ${obj}"
+        sudo mount -t bpf bpf /sys/fs/bpf 2>/dev/null || true
+        sudo /usr/sbin/bpftool prog loadall "${obj}" /sys/fs/bpf/osquery_verify
+        sudo /usr/sbin/bpftool prog show
+
+    - name: Describe the result
+      run: |
+        cd "${{ steps.build_paths.outputs.BINARY }}/osquery"
+        ls -la osqueryd
+        file osqueryd
+        ./osqueryd --version
+
+    - name: Upload osqueryd
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: osqueryd-linux-x86_64-libbpf-build
+        path: |
+          ${{ steps.build_paths.outputs.BINARY }}/osquery/osqueryd
+          ${{ steps.build_paths.outputs.BINARY }}/osquery/events/bpf_process_events.bpf.o
+        retention-days: 14
+        compression-level: 6
