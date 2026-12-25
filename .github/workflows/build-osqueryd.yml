@@ -128,18 +128,6 @@ jobs:
       continue-on-error: true
       run: command -v ccache && ccache --show-stats --verbose || echo "ccache not installed"
 
-    # The toolchain clang produces a program the kernel verifier rejects, so
-    # confirm here that the one actually built loads on an x86_64 kernel.
-    - name: Verify the BPF program loads
-      continue-on-error: true
-      working-directory: ${{ steps.build_paths.outputs.BINARY }}
-      run: |
-        obj="$(find . -name 'bpf_process_events.bpf.o' -print -quit)"
-        echo "object: ${obj}"
-        sudo mount -t bpf bpf /sys/fs/bpf 2>/dev/null || true
-        sudo /usr/local/sbin/bpftool prog loadall "${obj}" /sys/fs/bpf/osquery_verify
-        sudo /usr/local/sbin/bpftool prog show
-
     - name: Describe the result
       run: |
         cd "${{ steps.build_paths.outputs.BINARY }}/osquery"
@@ -147,6 +135,8 @@ jobs:
         file osqueryd
         ./osqueryd --version
 
+    # Upload before the verification steps below, so that a verifier rejection
+    # still leaves the binary downloadable.
     - name: Upload osqueryd
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -156,3 +146,28 @@ jobs:
           ${{ steps.build_paths.outputs.BINARY }}/osquery/events/bpf_process_events.bpf.o
         retention-days: 14
         compression-level: 6
+
+    # The toolchain clang produces a program the kernel verifier rejects, so
+    # confirm that the one actually built loads on an x86_64 kernel. Split into
+    # separate steps, and without continue-on-error, because the job log needs
+    # admin rights to read while step names and conclusions are public.
+    - name: Locate the BPF object
+      id: bpf_object
+      run: |
+        obj="$(find "${{ steps.build_paths.outputs.BINARY }}" -name 'bpf_process_events.bpf.o' -print -quit)"
+        test -n "${obj}"
+        ls -la "${obj}"
+        echo "PATH=${obj}" >> $GITHUB_OUTPUT
+
+    - name: Mount bpffs
+      run: |
+        sudo mount -t bpf bpf /sys/fs/bpf 2>/dev/null || true
+        mount | grep -E '\bbpf\b'
+
+    - name: Load the BPF program into the kernel verifier
+      run: |
+        sudo /usr/local/sbin/bpftool prog loadall \
+          "${{ steps.bpf_object.outputs.PATH }}" /sys/fs/bpf/osquery_verify
+
+    - name: Show the loaded BPF programs
+      run: sudo /usr/local/sbin/bpftool prog show
