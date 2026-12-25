@@ -26,18 +26,27 @@ jobs:
     timeout-minutes: 300
 
     steps:
-    - name: Install dependencies
+    - name: Update the apt indexes
+      run: sudo apt-get update
+
+    - name: Install bpftool
       run: |
-        sudo apt-get update
-        sudo apt-get install --no-install-recommends -y \
-          bpftool \
-          clang-18 \
-          ccache \
-          elfutils \
-          linux-headers-generic \
-          python3-psutil \
-          python3-six \
-          python3-wheel
+        apt-cache policy bpftool
+        sudo apt-get install --no-install-recommends -y bpftool
+
+    - name: Install clang-18
+      run: |
+        apt-cache policy clang-18
+        sudo apt-get install --no-install-recommends -y clang-18
+
+    - name: Install ccache
+      run: sudo apt-get install --no-install-recommends -y ccache
+
+    - name: Install elfutils
+      run: sudo apt-get install --no-install-recommends -y elfutils
+
+    - name: Install linux-headers-generic
+      run: sudo apt-get install --no-install-recommends -y linux-headers-generic
 
     - name: Install osquery-toolchain
       run: |
@@ -111,7 +120,7 @@ jobs:
     - name: Print ccache stats
       if: always()
       continue-on-error: true
-      run: ccache --show-stats --verbose
+      run: command -v ccache && ccache --show-stats --verbose || echo "ccache not installed"
 
     # The toolchain clang produces a program the kernel verifier rejects, so
     # confirm here that the one actually built loads on an x86_64 kernel.
