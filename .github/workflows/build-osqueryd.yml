@@ -147,6 +147,18 @@ jobs:
         retention-days: 14
         compression-level: 6
 
+    # Reconfigure the same build directory with tests enabled: the objects
+    # already built for osqueryd are reused, so only the test target and
+    # googletest are added.
+    - name: Build and run the bpf_process_events unit tests
+      working-directory: ${{ steps.build_paths.outputs.BINARY }}
+      run: |
+        cmake -DOSQUERY_BUILD_TESTS=ON .
+        cmake --build . \
+          --target osquery_tables_events_tests_bpfprocesseventstests-test \
+          -j "$(($(nproc) + 1))"
+        ctest --build-nocmake --output-on-failure -R bpfprocesseventstests
+
     # The toolchain clang produces a program the kernel verifier rejects, so
     # confirm that the one actually built loads on an x86_64 kernel. Split into
     # separate steps, and without continue-on-error, because the job log needs

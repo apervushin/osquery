@@ -28,6 +28,11 @@ constexpr std::uint32_t kProcessEventProbeErrArgvPtrRead = 0x00000008U;
 constexpr std::uint32_t kProcessEventProbeErrArgvStrRead = 0x00000010U;
 constexpr std::uint32_t kProcessEventProbeErrMmRead = 0x00000020U;
 constexpr std::uint32_t kProcessEventProbeErrMmArgRange = 0x00000040U;
+constexpr std::uint32_t kProcessEventProbeErrCwdTruncated = 0x00000080U;
+constexpr std::uint32_t kProcessEventProbeErrPathTruncated = 0x00000100U;
+
+constexpr std::uint8_t kProcessEventSyscallExecve = 0;
+constexpr std::uint8_t kProcessEventSyscallExecveat = 1;
 
 struct BPFProcessEvent {
   uint64_t timestamp;
@@ -39,6 +44,8 @@ struct BPFProcessEvent {
   uint64_t cgroup_id;
   int64_t exit_code;
   uint64_t duration;
+  uint64_t exec_flags;
+  uint8_t syscall_id;
   uint8_t probe_error;
   uint32_t probe_error_mask;
 
